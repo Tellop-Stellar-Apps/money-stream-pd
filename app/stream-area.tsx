@@ -136,13 +136,14 @@ export function WalletStreams(props: {
   readonly onCheckAgain: () => void;
   readonly take: (number: number, onStage: (stage: StreamStage) => void) => Promise<void>;
   readonly stop: (number: number, onStage: (stage: StreamStage) => void) => Promise<void>;
+  readonly hide: (number: number, onStage: (stage: StreamStage) => void) => Promise<void>;
   readonly find: (typed: string) => Promise<void>;
 }) {
   const { locale, wallet, list } = props;
   const you = t('stream.card.you', locale);
 
-  /** One of the wallet's streams with its buttons and the line of its last action. */
-  const card = (stream: Stream) => {
+  /** One of the wallet's streams with its buttons and the line of its last action. Only a `listed` one can be hidden. */
+  const card = (stream: Stream, listed: boolean) => {
     const role = roleIn(stream, wallet.address);
     return (
       <StreamCard
@@ -152,8 +153,10 @@ export function WalletStreams(props: {
               busy={props.busy}
               figures={figures}
               funded={wallet.testMoney !== null}
+              hide={listed && role === 'receiver' ? (onStage) => props.hide(stream.number, onStage) : null}
               locale={locale}
               missing={wallet.missing}
+              number={stream.number}
               stop={(onStage) => props.stop(stream.number, onStage)}
               take={(onStage) => props.take(stream.number, onStage)}
             />
@@ -181,6 +184,7 @@ export function WalletStreams(props: {
         </Button>
       </header>
       <p className="stream-fine">{t('stream.list.most', locale, { most: String(MOST_LISTED) })}</p>
+      <ChangeLine locale={locale} note={props.note !== null && props.note.where === 'list' ? props.note : null} />
 
       {list.kind === 'reading' ? (
         <p className="stream-state-line stream-state-reading" role="status">
@@ -208,18 +212,18 @@ export function WalletStreams(props: {
         <>
           <ul className="stream-list">
             {list.streams.map((stream) => (
-              <li key={stream.number}>{card(stream)}</li>
+              <li key={stream.number}>{card(stream, true)}</li>
             ))}
           </ul>
           <p className="stream-fine">{t('stream.list.counterNote', locale)}</p>
         </>
       ) : null}
 
-      {/* A stream leaves a list only when the list is full, so the way back shows once a list may be. */}
-      {list.kind === 'read' && list.streams.length >= MOST_LISTED ? (
+      {/* A stream may have been hidden from a list of any length, so the way back always shows; a full list also lets older ones go. */}
+      {list.kind === 'read' ? (
         <>
-          <p className="stream-fine">{t('stream.list.older', locale)}</p>
-          <StreamFinder busy={props.busy} card={card} find={props.find} found={props.found} locale={locale} />
+          {list.streams.length >= MOST_LISTED ? <p className="stream-fine">{t('stream.list.older', locale)}</p> : null}
+          <StreamFinder busy={props.busy} card={(stream) => card(stream, false)} find={props.find} found={props.found} locale={locale} />
         </>
       ) : null}
     </section>
@@ -274,6 +278,7 @@ export function StreamArea(props: {
           busy={state.busy}
           find={work.find}
           found={state.found}
+          hide={work.hide}
           list={list}
           locale={locale}
           note={state.note}

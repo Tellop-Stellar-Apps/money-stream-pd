@@ -26,7 +26,7 @@ import type { FundResult } from '../lib/stellar/friendbot.ts';
 import { loadBalances } from '../lib/stellar/horizon.ts';
 import type { BalancesResult } from '../lib/stellar/horizon.ts';
 import type { Endpoints, StellarProblem } from '../lib/stellar/network.ts';
-import { openStream, readStream, readStreamCount, readWalletStreams, stopStream, takeFromStream } from '../lib/stellar/stream.ts';
+import { hideStream, openStream, readStream, readStreamCount, readWalletStreams, stopStream, takeFromStream } from '../lib/stellar/stream.ts';
 import type { Stream, StreamChange, StreamCountReading, StreamReading, StreamStage, WalletStreamsReading } from '../lib/stellar/stream.ts';
 
 import { checkOpenForm, contractView, readStreamNumber, refusalWords, roleIn } from './stream-view.ts';
@@ -89,9 +89,13 @@ export type FoundStream =
   | { readonly kind: 'none'; readonly number: number }
   | { readonly kind: 'problem'; readonly number: number; readonly reason: StellarProblem };
 
-/** How the last wallet action ended, and where its line shows: under the form, or under the stream with this number. */
+/**
+ * How the last wallet action ended, and where its line shows: under the form,
+ * under the stream with this number, or above the list, for a stream that was
+ * hidden and has no card there any more.
+ */
 export type ChangeNote = {
-  readonly where: 'form' | number;
+  readonly where: 'form' | 'list' | number;
   readonly ok: boolean;
   readonly words: string;
   /** The action's reference on the network, when it is, or may be, there. */
@@ -168,6 +172,7 @@ export type Asks = {
   readonly open: (contractId: string, sender: string, receiver: string, total: bigint, seconds: number, onStage: (stage: StreamStage) => void) => Promise<StreamChange>;
   readonly take: (contractId: string, receiver: string, number: number, onStage: (stage: StreamStage) => void) => Promise<StreamChange>;
   readonly stop: (contractId: string, sender: string, number: number, onStage: (stage: StreamStage) => void) => Promise<StreamChange>;
+  readonly hide: (contractId: string, receiver: string, number: number, onStage: (stage: StreamStage) => void) => Promise<StreamChange>;
 };
 
 /** The real ways out, through `lib/stellar/`. `endpoints` is for the checks, which name a stand-in network. */
@@ -184,6 +189,7 @@ export function asksThrough(endpoints?: Endpoints): Asks {
     open: (contractId, sender, receiver, total, seconds, onStage) => openStream(contractId, sender, receiver, total, seconds, onStage, endpoints),
     take: (contractId, receiver, number, onStage) => takeFromStream(contractId, receiver, number, onStage, endpoints),
     stop: (contractId, sender, number, onStage) => stopStream(contractId, sender, number, onStage, endpoints),
+    hide: (contractId, receiver, number, onStage) => hideStream(contractId, receiver, number, onStage, endpoints),
   });
 }
 
@@ -212,6 +218,8 @@ export type StreamWork = {
   readonly open: (typed: OpenFormTyped, onStage: (stage: StreamStage) => void) => Promise<OpenAnswer>;
   readonly take: (number: number, onStage: (stage: StreamStage) => void) => Promise<void>;
   readonly stop: (number: number, onStage: (stage: StreamStage) => void) => Promise<void>;
+  /** Hides a stream from the wallet's received list; the stream itself is not changed. */
+  readonly hide: (number: number, onStage: (stage: StreamStage) => void) => Promise<void>;
   /** Looks for one of the wallet's streams that left its list, by the number the person typed. */
   readonly find: (typed: string) => Promise<void>;
 };
@@ -441,6 +449,16 @@ export function streamWork(contractId: string | null, locale: Locale, asks: Asks
       const wallet = address();
       if (contractId === null || wallet === null) return;
       await change(number, t('stream.stopDone', locale), () => asks.stop(contractId, wallet, number, onStage));
+    },
+
+    async hide(number, onStage) {
+      const wallet = address();
+      if (contractId === null || wallet === null) return;
+      const hidden = await change(number, t('stream.hidden', locale, { number: String(number) }), () => asks.hide(contractId, wallet, number, onStage));
+      if (!hidden || state.note === null) return;
+      // Its card leaves the list, so the line moves above it; an earlier "already in your list" is no longer so.
+      const { found } = state;
+      set({ note: { ...state.note, where: 'list' }, found: found !== null && found.kind === 'listed' && found.number === number ? null : found });
     },
 
     async find(typed) {

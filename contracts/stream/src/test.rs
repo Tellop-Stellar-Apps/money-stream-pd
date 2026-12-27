@@ -2,8 +2,8 @@
 //!
 //! Each call's ordinary use, each refusal, a caller who may not, each limit
 //! exactly on it and one on each side, test XLM that adds up to the last
-//! unit, a wallet's two lists (what a full one lets go, and that nobody else
-//! reaches a wallet's sent list), and how long each record stays alive. A
+//! unit, a wallet's two lists (what a full one lets go, that nobody else
+//! reaches a wallet's sent list, and what a receiver hides), and how long each record stays alive. A
 //! registered asset contract stands in for the test money, and time moves with
 //! `set_timestamp`. No test reaches a network or reads a file.
 extern crate std;
@@ -460,13 +460,14 @@ fn only_the_receivers_own_signature_takes() {
 }
 
 #[test]
-fn a_take_or_a_stop_of_a_number_no_stream_has_is_refused() {
+fn a_take_a_stop_or_a_hide_of_a_number_no_stream_has_is_refused() {
     let s = Setup::new();
     s.stream(XLM, HOUR);
     s.at(MINUTE);
     for number in [0, 2, u32::MAX] {
         assert_eq!(s.streams.try_take(&number), Err(Ok(Error::NoSuchStream)));
         assert_eq!(s.streams.try_stop(&number), Err(Ok(Error::NoSuchStream)));
+        assert_eq!(s.streams.try_hide(&number), Err(Ok(Error::NoSuchStream)));
         assert_eq!(s.streams.try_stream(&number), Err(Ok(Error::NoSuchStream)));
     }
     assert_eq!(s.streams.take(&1), XLM / 60);
@@ -885,6 +886,99 @@ fn streams_stopped_at_once_push_no_stream_that_holds_test_xlm_out_of_a_list() {
     assert_eq!(s.sent_by(&stranger), from_to(number + 21, number + 40));
 }
 
+#[test]
+fn a_hidden_stream_leaves_its_receivers_list_only_and_still_pays_and_stops() {
+    let s = Setup::new();
+    let sender = s.wallet(100 * XLM);
+    let receiver = s.wallet(0);
+    for _ in 1..=5 {
+        s.streams.open(&sender, &receiver, &(4 * XLM), &HOUR);
+    }
+    let before = s.streams.stream(&3);
+
+    s.streams.hide(&3);
+
+    assert_eq!(s.received_by(&receiver), [1, 2, 4, 5]);
+    assert_eq!(s.sent_by(&sender), from_to(1, 5));
+    assert_eq!(s.streams.stream(&3), before);
+    assert_eq!(s.held(), 20 * XLM);
+
+    // By its number it still pays its receiver and stops for its sender, and neither puts it back in the list.
+    s.at(HOUR / 4);
+    assert_eq!(s.streams.take(&3), XLM);
+    assert_eq!(s.balance(&receiver), XLM);
+    assert_eq!(s.streams.stop(&3), 3 * XLM);
+    assert_eq!(s.received_by(&receiver), [1, 2, 4, 5]);
+
+    // The next open is added at the end, as before.
+    s.streams.open(&sender, &receiver, &XLM, &HOUR);
+    assert_eq!(s.received_by(&receiver), [1, 2, 4, 5, 6]);
+}
+
+#[test]
+fn a_stream_that_is_not_in_its_receivers_list_cannot_be_hidden() {
+    let s = Setup::new();
+    let (sender, receiver, number) = s.stream(XLM, LONGEST_SECONDS);
+
+    // Hidden once, and refused the second time: the list may be empty by then.
+    s.streams.hide(&number);
+    assert_eq!(s.streams.try_hide(&number), Err(Ok(Error::NotListed)));
+    assert_eq!(s.received_by(&receiver).len(), 0);
+    assert_eq!(s.sent_by(&sender), [number]);
+
+    // A stream that twenty newer ones pushed out is refused too, and the full list stays as it is.
+    let stranger = s.wallet(100);
+    for _ in 0..=MOST_LISTED {
+        s.streams.open(&stranger, &receiver, &1, &LONGEST_SECONDS);
+    }
+    assert_eq!(s.received_by(&receiver), from_to(3, 22));
+    assert_eq!(s.streams.try_hide(&2), Err(Ok(Error::NotListed)));
+    assert_eq!(s.received_by(&receiver), from_to(3, 22));
+}
+
+#[test]
+fn hiding_a_strangers_stream_makes_room_so_the_one_that_matters_stays() {
+    let s = Setup::new();
+    let (_, receiver, salary) = s.stream(60 * XLM, LONGEST_SECONDS);
+    let stranger = s.wallet(100);
+    for _ in 1..MOST_LISTED {
+        s.streams.open(&stranger, &receiver, &1, &LONGEST_SECONDS);
+    }
+    assert_eq!(s.received_by(&receiver), from_to(1, 20));
+
+    // The full list would let the salary go at the next open; with one hidden there is room for it.
+    s.streams.hide(&2);
+    s.streams.open(&stranger, &receiver, &1, &LONGEST_SECONDS);
+    let listed = s.received_by(&receiver);
+    assert_eq!(listed.len(), 20);
+    assert_eq!(listed[0], salary);
+}
+
+#[test]
+fn only_the_receivers_own_signature_hides() {
+    let s = Setup::new();
+    let (sender, receiver, number) = s.stream(60 * XLM, HOUR);
+    let stranger = s.wallet(0);
+    let hiding = s.call("hide", number);
+
+    assert!(s.streams.mock_auths(&[]).try_hide(&number).is_err());
+    for other in [&sender, &stranger] {
+        let by_other = [MockAuth {
+            address: other,
+            invoke: &hiding,
+        }];
+        assert!(s.streams.mock_auths(&by_other).try_hide(&number).is_err());
+    }
+    assert_eq!(s.received_by(&receiver), [number]);
+
+    let by_receiver = [MockAuth {
+        address: &receiver,
+        invoke: &hiding,
+    }];
+    s.streams.mock_auths(&by_receiver).hide(&number);
+    assert_eq!(s.received_by(&receiver).len(), 0);
+}
+
 /* ------------------------------------------------------------------------ */
 /* Records that stay alive                                                  */
 /* ------------------------------------------------------------------------ */
@@ -962,7 +1056,7 @@ fn a_change_tops_a_record_up_once_a_day_of_its_lifetime_has_passed_and_not_befor
         assert_eq!(alive(&s, &DataKey::Stream(number)), topped_up, "{later} ledgers later");
         assert_eq!(contract_alive(&s), topped_up, "{later} ledgers later");
 
-        // A take and a stop never touch a list, so neither depends on one: only an open tops a list up.
+        // A take and a stop never touch a list, so neither depends on one: only an open and a hide top a list up.
         s.at(20 * MINUTE);
         s.streams.stop(&number);
         assert_eq!(alive(&s, &sent), KEEP_ALIVE - later, "{later} ledgers later");
@@ -973,4 +1067,18 @@ fn a_change_tops_a_record_up_once_a_day_of_its_lifetime_has_passed_and_not_befor
         assert_eq!(alive(&s, &sent), topped_up, "{later} ledgers later");
         assert_eq!(alive(&s, &received), topped_up, "{later} ledgers later");
     }
+}
+
+#[test]
+fn a_hide_keeps_the_receivers_list_and_the_contracts_own_record_alive() {
+    let s = Setup::new();
+    let (sender, receiver, number) = s.stream(60 * XLM, HOUR);
+    ledgers_later(&s, DAY_IN_LEDGERS);
+    s.streams.hide(&number);
+    assert_eq!(alive(&s, &DataKey::StreamsReceivedBy(receiver)), KEEP_ALIVE);
+    assert_eq!(contract_alive(&s), KEEP_ALIVE);
+    // The stream's record and the sender's list are not touched.
+    let untouched = KEEP_ALIVE - DAY_IN_LEDGERS;
+    assert_eq!(alive(&s, &DataKey::Stream(number)), untouched);
+    assert_eq!(alive(&s, &DataKey::StreamsSentBy(sender)), untouched);
 }

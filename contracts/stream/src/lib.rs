@@ -11,9 +11,12 @@
 //!
 //! Each stream has a number, and each wallet has two short lists of numbers:
 //! the streams it sent and the streams it receives. Only a wallet's own opens
-//! add to its sent list, so nobody else can push a stream out of it. A list is
-//! only a way to find streams: a stream that left a full list keeps its test
-//! XLM and still works by its number. A take and a stop never touch a list.
+//! add to its sent list, so nobody else can push a stream out of it. Any
+//! wallet's open to it adds to its received list, and the wallet may hide a
+//! stream from that list. A list is only a way to find streams: a stream that
+//! left a full list, or was hidden from one, keeps its test XLM and still works
+//! by its number. Only an open and a hide change a list: a take and a stop
+//! never touch one.
 //!
 //! Amounts are whole numbers of the test money's smallest unit (10,000,000 of
 //! them make one test XLM). Times are the network's own clock, in seconds.
@@ -58,6 +61,8 @@ pub enum Error {
     AlreadyStopped = 906,
     /// The stream's whole length has passed, so all of it is the receiver's.
     StreamIsOver = 907,
+    /// The stream is not in its receiver's list: it was hidden before, or it left a full list.
+    NotListed = 908,
 }
 
 /// One stream, as the contract keeps it and as a page reads it.
@@ -108,7 +113,7 @@ enum DataKey {
     Stream(u32),
     /// The numbers of the streams one wallet sent: at most `MOST_LISTED`. Only that wallet's own opens add to it.
     StreamsSentBy(Address),
-    /// The numbers of the streams one wallet receives: at most `MOST_LISTED`. Any sender's open adds to it.
+    /// The numbers of the streams one wallet receives: at most `MOST_LISTED`. Any sender's open adds to it, and that wallet's own hide takes from it.
     StreamsReceivedBy(Address),
 }
 
@@ -212,6 +217,19 @@ impl MoneyStream {
         Ok(back)
     }
 
+    /// The stream's receiver only, signing this call: takes the stream's number off the receiver's own list. The stream itself is not changed: it still pays and stops by its number.
+    pub fn hide(e: &Env, number: u32) -> Result<(), Error> {
+        let receiver = Self::stream(e, number)?.receiver;
+        receiver.require_auth();
+        let list = DataKey::StreamsReceivedBy(receiver);
+        let mut numbers = listed_numbers(e, &list);
+        let place = numbers.first_index_of(number).ok_or(Error::NotListed)?;
+        numbers.remove(place);
+        save_list(e, &list, &numbers);
+        keep_contract_alive(e);
+        Ok(())
+    }
+
     /// Anyone: the stream with this number.
     pub fn stream(e: &Env, number: u32) -> Result<Stream, Error> {
         e.storage()
@@ -308,7 +326,12 @@ fn add_to_list(e: &Env, list: &DataKey, number: u32, done: impl Fn(&Stream) -> b
         numbers.remove(first_done.unwrap_or(0) as u32);
     }
     numbers.push_back(number);
-    e.storage().persistent().set(list, &numbers);
+    save_list(e, list, &numbers);
+}
+
+/// Writes one of a wallet's two lists and keeps it alive for 120 days more.
+fn save_list(e: &Env, list: &DataKey, numbers: &Vec<u32>) {
+    e.storage().persistent().set(list, numbers);
     e.storage()
         .persistent()
         .extend_ttl(list, KEEP_ALIVE_BELOW, KEEP_ALIVE);

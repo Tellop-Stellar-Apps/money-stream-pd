@@ -1,7 +1,8 @@
 /**
  * The app's calls to its `stream` contract (`contracts/stream/`): a sender
  * opens a stream of test XLM to a receiver, the receiver takes what has
- * unlocked, and the sender may stop the rest.
+ * unlocked, and the sender may stop the rest. The receiver may also hide a
+ * stream from their own list.
  *
  * Built on the three general calls of `contract.ts`, as
  * `docs/stellar/contracts.md` says ("Calling it from the page"):
@@ -11,11 +12,11 @@
  *  - {@link readWalletStreams}: a wallet's listed streams, sent and received,
  *    with the network's time at the reading. One read, nothing signed;
  *  - {@link readStream}: one stream by its number, for a stream that left a
- *    full list;
- *  - {@link prepareOpen}, {@link prepareTake} and {@link prepareStop}: a call
- *    prepared for the connected wallet to sign;
- *  - {@link openStream}, {@link takeFromStream} and {@link stopStream}: prepared,
- *    signed in the wallet (`signWithWallet`) and sent (`sendCall`), each step
+ *    full list or was hidden from one;
+ *  - {@link prepareOpen}, {@link prepareTake}, {@link prepareStop} and
+ *    {@link prepareHide}: a call prepared for the connected wallet to sign;
+ *  - {@link openStream}, {@link takeFromStream}, {@link stopStream} and
+ *    {@link hideStream}: prepared, signed in the wallet (`signWithWallet`) and sent (`sendCall`), each step
  *    reported through `onStage` so the page can say what it waits for.
  *
  * Amounts are whole stroops in a `bigint`. Times are the network's clock in
@@ -42,7 +43,7 @@ export const LONGEST_SECONDS = 90 * 24 * 60 * 60;
 
 /**
  * How many streams each of a wallet's two lists keeps: 20 it sent and 20 it
- * receives. A stream that left a full list still works by its number.
+ * receives. A stream that left a full list, or was hidden, still works by its number.
  */
 export const MOST_LISTED = 20;
 
@@ -63,6 +64,7 @@ export const STREAM_REFUSALS = Object.freeze({
   905: 'nothing-ready',
   906: 'already-stopped',
   907: 'stream-is-over',
+  908: 'not-listed',
   10: 'not-enough-test-money',
 } as const);
 
@@ -115,12 +117,12 @@ export type WalletStreamsReading =
 
 export type PreparedStreamCall = { readonly ok: true; readonly xdr: string } | StreamProblem;
 
-/** How an open, a take or a stop ended. `hash` is set when it is, or may be, on the network. */
+/** How an open, a take, a stop or a hide ended. `hash` is set when it is, or may be, on the network. */
 export type StreamChange =
   | { readonly ok: true; readonly hash: string }
   | (StreamProblem & { readonly hash: string | null });
 
-/** The steps of an open, a take or a stop, in order. */
+/** The steps of an open, a take, a stop or a hide, in order. */
 export type StreamStage = 'preparing' | 'approving' | 'sending';
 
 /* ------------------------------------------------------------------------ */
@@ -285,6 +287,12 @@ export async function prepareStop(contractId: string, sender: string, number: nu
   return prepared(contractId, 'stop', [streamNumber(number)], sender, endpoints);
 }
 
+/** The receiver's hiding of stream `number` from their own list, prepared for the receiver's wallet to sign. One not in the list is refused (908). */
+export async function prepareHide(contractId: string, receiver: string, number: number, endpoints?: Endpoints): Promise<PreparedStreamCall> {
+  if (!isStreamNumber(number)) return { ok: false, reason: 'invalid-value' };
+  return prepared(contractId, 'hide', [streamNumber(number)], receiver, endpoints);
+}
+
 /* ------------------------------------------------------------------------ */
 /* Signing and sending                                                      */
 /* ------------------------------------------------------------------------ */
@@ -354,4 +362,15 @@ export function stopStream(
   endpoints?: Endpoints,
 ): Promise<StreamChange> {
   return prepareSignSend(sender, () => prepareStop(contractId, sender, number, endpoints), onStage, endpoints);
+}
+
+/** The receiver hides stream `number` from their own list: prepared, signed in the receiver's wallet, sent. */
+export function hideStream(
+  contractId: string,
+  receiver: string,
+  number: number,
+  onStage: (stage: StreamStage) => void = NO_STAGES,
+  endpoints?: Endpoints,
+): Promise<StreamChange> {
+  return prepareSignSend(receiver, () => prepareHide(contractId, receiver, number, endpoints), onStage, endpoints);
 }

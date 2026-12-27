@@ -11,9 +11,10 @@
  * in trouble, each in words; the wallet card draws each state of the wallet,
  * and never a Connect button inside Tellop's preview; the connected wallet's
  * streams show for each standing, with "Take what is ready" only for the
- * receiver and "Stop" only for the sender; the counter moves with the clock
+ * receiver, "Hide from my list" only on the receiver's listed streams and
+ * "Stop" only for the sender; the counter moves with the clock
  * alone; a wallet with no test XLM, or whose test XLM could not be read, rests
- * the buttons and says why; a full list offers "Find a stream by its number";
+ * the buttons and says why; the list offers "Find a stream by its number";
  * the open form names its fields; every control is a kit piece; no bare
  * message key reaches the page; and nothing is written to the console or
  * asked of the network while a first paint draws. What the page asks after
@@ -174,6 +175,7 @@ function drawStreams(locale, streams, at, changes = {}) {
       busy: false,
       find: NO_ACTION,
       found: null,
+      hide: NO_ACTION,
       list: { kind: 'read', streams },
       locale,
       note: null,
@@ -408,22 +410,24 @@ test('the wallet\'s streams read as being read, as a problem, and as none yet', 
     assertWellDrawn(empty, locale);
     assert.ok(text(empty).includes(t('stream.list.empty', locale)), locale);
     assert.ok(text(empty).includes(t('stream.list.most', locale, { most: String(MOST_LISTED) })), `${locale}: the list does not say how many streams it shows`);
-    // A list with room has let nothing go: the way back to an older stream is not drawn yet.
-    assert.ok(!text(empty).includes(t('stream.find.title', locale)) && !text(empty).includes(t('stream.list.older', locale)), locale);
+    // Its streams may all be hidden: the way back is drawn. A list with room has let no older stream go, so that line is not.
+    assert.ok(text(empty).includes(t('stream.find.title', locale)) && !text(empty).includes(t('stream.list.older', locale)), locale);
     assert.ok(text(empty).includes(t('stream.list.title', locale)), locale);
   }
 });
 
-test('a running stream offers "Stop" to its sender only, and "Take what is ready" to its receiver only', () => {
+test('a running stream offers "Stop" to its sender only, and "Take what is ready" and "Hide from my list" to its receiver only', () => {
   for (const locale of BOTH) {
     const check = { words: t('wallet.checkAgain', locale), resting: false };
+    const hide = { words: t('stream.hide', locale), resting: false };
+    const find = { words: t('stream.find.action', locale), resting: false };
     const quarter = START + HOUR / 4;
 
     const sent = drawStreams(locale, [stream()], quarter);
     const sentPage = text(sent);
     assertWellDrawn(sent, locale);
     assert.match(sent, /data-standing="running"/, locale);
-    assert.deepEqual(buttons(sent), [check, { words: t('stream.stop', locale), resting: false }], locale);
+    assert.deepEqual(buttons(sent), [check, { words: t('stream.stop', locale), resting: false }, find], locale);
     for (const words of [
       t('stream.card.title', locale, { number: '7' }),
       t('stream.card.youSend', locale),
@@ -443,11 +447,16 @@ test('a running stream offers "Stop" to its sender only, and "Take what is ready
     assert.ok(sent.includes(`title="${OTHER}"`) && !sentPage.includes(OTHER), locale);
 
     const received = drawStreams(locale, [stream({ sender: OTHER, receiver: ME })], quarter);
-    assert.deepEqual(buttons(received), [check, { words: t('stream.take', locale), resting: false }], locale);
+    assert.deepEqual(buttons(received), [check, { words: t('stream.take', locale), resting: false }, hide, find], locale);
     assert.ok(text(received).includes(t('stream.card.youReceive', locale)) && text(received).includes(shortAddress(OTHER)), locale);
 
+    // The line under "Hide from my list" names the stream and says how to find it again; the sender's card has neither.
+    const hideNote = t('stream.hideNote', locale, { number: '7' });
+    assert.ok(hideNote.includes('7') && text(received).includes(hideNote), locale);
+    assert.ok(!sentPage.includes(t('stream.hide', locale)) && !sentPage.includes(hideNote), locale);
+
     // On its very first second nothing is ready: a take would be refused, so the button is not drawn.
-    assert.deepEqual(buttons(drawStreams(locale, [stream({ sender: OTHER, receiver: ME })], START)), [check], locale);
+    assert.deepEqual(buttons(drawStreams(locale, [stream({ sender: OTHER, receiver: ME })], START)), [check, hide, find], locale);
   }
 });
 
@@ -466,6 +475,8 @@ test('the counter moves with the clock alone: the same stream, read once, counts
 test('a stream that ended, was stopped or is emptied says so, and offers only what the contract would take', () => {
   for (const locale of BOTH) {
     const check = { words: t('wallet.checkAgain', locale), resting: false };
+    const hide = { words: t('stream.hide', locale), resting: false };
+    const find = { words: t('stream.find.action', locale), resting: false };
     const late = START + HOUR * 3;
 
     // Ended: all of it is the receiver's. The sender has nothing to stop; the receiver takes.
@@ -473,8 +484,8 @@ test('a stream that ended, was stopped or is emptied says so, and offers only wh
     assert.match(endedSent, /data-standing="ended"/, locale);
     assert.ok(text(endedSent).includes(t('stream.standing.ended', locale)) && text(endedSent).includes(t('stream.standing.endedNote', locale)), locale);
     assert.ok(!text(endedSent).includes(t('stream.card.timeLeft', locale)), `${locale}: time left on a stream that ended`);
-    assert.deepEqual(buttons(endedSent), [check], locale);
-    assert.deepEqual(buttons(drawStreams(locale, [stream({ sender: OTHER, receiver: ME })], late)), [check, { words: t('stream.take', locale), resting: false }], locale);
+    assert.deepEqual(buttons(endedSent), [check, find], locale);
+    assert.deepEqual(buttons(drawStreams(locale, [stream({ sender: OTHER, receiver: ME })], late)), [check, { words: t('stream.take', locale), resting: false }, hide, find], locale);
 
     // Stopped a quarter in: 9 stay for the receiver and 27 returned to the sender.
     const stopped = stream({ stopped: true, returned: BigInt(27) * XLM });
@@ -484,14 +495,14 @@ test('a stream that ended, was stopped or is emptied says so, and offers only wh
     for (const words of [t('stream.standing.stopped', locale), t('stream.standing.stoppedNote', locale), t('stream.card.returned', locale), testXlmWords(BigInt(27) * XLM, locale), counterNumber(BigInt(9) * XLM, locale)]) {
       assert.ok(stoppedPage.includes(words), `${locale}: ${words}`);
     }
-    assert.deepEqual(buttons(stoppedSent), [check], `${locale}: a stopped stream offers its sender nothing`);
-    assert.deepEqual(buttons(drawStreams(locale, [{ ...stopped, sender: OTHER, receiver: ME }], late)), [check, { words: t('stream.take', locale), resting: false }], locale);
+    assert.deepEqual(buttons(stoppedSent), [check, find], `${locale}: a stopped stream offers its sender nothing`);
+    assert.deepEqual(buttons(drawStreams(locale, [{ ...stopped, sender: OTHER, receiver: ME }], late)), [check, { words: t('stream.take', locale), resting: false }, hide, find], locale);
 
     // Emptied: nothing left for anyone.
     const emptied = drawStreams(locale, [{ ...stopped, sender: OTHER, receiver: ME, taken: BigInt(9) * XLM }], late);
     assert.match(emptied, /data-standing="emptied"/, locale);
     assert.ok(text(emptied).includes(t('stream.standing.emptiedNote', locale)), locale);
-    assert.deepEqual(buttons(emptied), [check], locale);
+    assert.deepEqual(buttons(emptied), [check, hide, find], locale);
   }
 });
 
@@ -510,40 +521,51 @@ test('several streams draw newest first as handed over, each with its own number
   }
 });
 
+test('after a stream was hidden, the line that says so shows once, above the streams that are left', () => {
+  for (const locale of BOTH) {
+    const words = t('stream.hidden', locale, { number: '3' });
+    assert.ok(words.includes('3'), locale);
+    const page = text(drawStreams(locale, [stream({ number: 4, sender: OTHER, receiver: ME })], START, { note: { where: 'list', ok: true, words, reference: null } }));
+    assert.equal(page.split(words).length - 1, 1, locale);
+    assert.ok(page.indexOf(words) < page.indexOf(t('stream.card.title', locale, { number: '4' })), locale);
+  }
+});
+
 test('while a wallet action is underway, or the wallet has no test XLM, every stream button rests', () => {
   for (const locale of BOTH) {
     const both = [stream(), stream({ number: 8, sender: OTHER, receiver: ME })];
     const quarter = START + HOUR / 4;
     const busy = buttons(drawStreams(locale, both, quarter, { busy: true }));
-    assert.equal(busy.length, 3, locale);
+    assert.equal(busy.length, 5, locale);
     assert.ok(busy.every((button) => button.resting), `${locale}: a button can be pressed while another action is underway`);
 
     const notFunded = drawStreams(locale, both, quarter, { wallet: NOT_FUNDED });
-    assert.deepEqual(buttons(notFunded).filter((button) => !button.resting).map((button) => button.words), [t('wallet.checkAgain', locale)], locale);
+    assert.deepEqual(buttons(notFunded).filter((button) => !button.resting).map((button) => button.words), [t('wallet.checkAgain', locale), t('stream.find.action', locale)], locale);
     assert.equal(text(notFunded).split(t('stream.needsTestMoney', locale)).length - 1, 2, `${locale}: each resting button says where to get test XLM`);
 
     // The wallet's test XLM is still being read: the buttons rest, with no claim that it has none.
     const unknown = drawStreams(locale, both, quarter, { wallet: { address: ME, testMoney: null, missing: null } });
-    assert.ok(buttons(unknown).slice(1).every((button) => button.resting), locale);
+    assert.ok(buttons(unknown).slice(1, -1).every((button) => button.resting), locale);
     assert.ok(!text(unknown).includes(t('stream.needsTestMoney', locale)) && !text(unknown).includes(t('stream.moneyUnread', locale)), locale);
 
     // It could not be read: the buttons rest, and each says so and where to press.
     const unread = drawStreams(locale, both, quarter, { wallet: { address: ME, testMoney: null, missing: 'unread' } });
-    assert.ok(buttons(unread).slice(1).every((button) => button.resting), locale);
+    assert.ok(buttons(unread).slice(1, -1).every((button) => button.resting), locale);
     assert.equal(text(unread).split(t('stream.moneyUnread', locale)).length - 1, 2, `${locale}: each resting button says that the test XLM could not be read`);
     assert.ok(t('stream.moneyUnread', locale).includes(`“${t('wallet.tryAgain', locale)}”`), `${locale}: the line names the card's own button`);
   }
 });
 
-test('a list that may have let a stream go offers "Find a stream by its number", and draws what was found', () => {
+test('the list offers "Find a stream by its number", and draws what was found', () => {
   for (const locale of BOTH) {
     const quarter = START + HOUR / 4;
     const check = { words: t('wallet.checkAgain', locale), resting: false };
     const find = { words: t('stream.find.action', locale), resting: false };
     const many = (count) => Array.from({ length: count }, (_, at) => stream({ number: count + 100 - at, stopped: true, returned: BigInt(36) * XLM }));
 
-    // One stream short of a full list of 20: nothing can have left it.
-    assert.ok(!text(drawStreams(locale, many(MOST_LISTED - 1), quarter)).includes(t('stream.find.title', locale)), locale);
+    // One stream short of a full list of 20: none was pushed out, but one may have been hidden.
+    const short = text(drawStreams(locale, many(MOST_LISTED - 1), quarter));
+    assert.ok(short.includes(t('stream.find.title', locale)) && !short.includes(t('stream.list.older', locale)), locale);
 
     const full = drawStreams(locale, many(MOST_LISTED), quarter);
     assertWellDrawn(full, locale);
@@ -565,6 +587,7 @@ test('a list that may have let a stream go offers "Find a stream by its number",
     assert.deepEqual(buttons(found(null, { busy: true })).map((button) => button.resting), [true, true], locale);
 
     // Found: the receiver's own stream, with "Take what is ready" and the line of its last action under it.
+    // It is not in the list, so hiding it would be refused and is not offered.
     const note = { where: 3, ok: true, words: t('stream.took', locale), reference: null };
     const mine = found({ kind: 'found', stream: stream({ number: 3, sender: OTHER, receiver: ME }) }, { note });
     assert.match(mine, /data-found="found"/, locale);

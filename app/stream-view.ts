@@ -213,6 +213,8 @@ function refusalNameWords(name: StreamRefusalName, locale: Locale): string {
       return t('stream.refused.alreadyStopped', locale);
     case 'stream-is-over':
       return t('stream.refused.streamIsOver', locale);
+    case 'not-listed':
+      return t('stream.refused.notListed', locale);
   }
 }
 
