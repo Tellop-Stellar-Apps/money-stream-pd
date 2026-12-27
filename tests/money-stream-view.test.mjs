@@ -6,7 +6,7 @@
  * second, its last second and one on each side, and for a stopped and an
  * emptied stream; who may press "Take what is ready" and "Stop"; the counter's
  * seven fixed decimals in English and in Turkish; lengths of time in words;
- * each of the contract's refusals (900 to 907, and the test money's 10) in its
+ * each of the contract's refusals (900 to 908, and the test money's 10) in its
  * own words in both languages; the open form's own refusals on each limit and
  * one on each side; and the example, which never ends and never shows less
  * unlocked than taken.
@@ -226,7 +226,7 @@ test('each standing has a badge in both languages, and each that no longer runs 
 
 test('each of the contract\'s refusals has its own words, in both languages', () => {
   const codes = Object.keys(STREAM_REFUSALS).map(Number);
-  assert.deepEqual([...codes].sort((a, b) => a - b), [10, 900, 901, 902, 903, 904, 905, 906, 907]);
+  assert.deepEqual([...codes].sort((a, b) => a - b), [10, 900, 901, 902, 903, 904, 905, 906, 907, 908]);
   for (const locale of BOTH) {
     const general = problemWords('call-refused', locale);
     const said = new Map();
@@ -239,9 +239,9 @@ test('each of the contract\'s refusals has its own words, in both languages', ()
     // The test money's own refusal means the same as the contract's 903; every other number reads differently.
     assert.equal(said.get(10), said.get(903));
     said.delete(10);
-    assert.equal(new Set(said.values()).size, 8, `${locale}: two refusals read the same`);
+    assert.equal(new Set(said.values()).size, 9, `${locale}: two refusals read the same`);
     // A number the app does not know, a refusal with no number, and any other reason: the kit's own words.
-    assert.equal(refusalWords({ reason: 'call-refused', code: 908 }, locale), general);
+    assert.equal(refusalWords({ reason: 'call-refused', code: 909 }, locale), general);
     assert.equal(refusalWords({ reason: 'call-refused', code: 899 }, locale), general);
     assert.equal(refusalWords({ reason: 'call-refused' }, locale), general);
     assert.equal(refusalWords({ reason: 'declined', code: 905 }, locale), problemWords('declined', locale));

@@ -131,11 +131,11 @@ async function withNetwork(check, answers = {}) {
 
 /**
  * The working part on the stand-in network, with a wallet that is there and
- * connects as `address`. The three wallet actions end as `changes` says (each
+ * connects as `address`. The four wallet actions end as `changes` says (each
  * a function that answers how the call ended) and are counted in `calls`.
  */
 function work({ contractId = CONTRACT_ID, locale = 'en', preview = false, available = true, connect, changes = {} } = {}) {
-  const calls = { status: 0, connect: 0, open: [], take: [], stop: [] };
+  const calls = { status: 0, connect: 0, open: [], take: [], stop: [], hide: [] };
   const went = async () => ({ ok: true, hash: REFERENCE });
   const asks = {
     ...asksThrough(ENDPOINTS),
@@ -159,6 +159,10 @@ function work({ contractId = CONTRACT_ID, locale = 'en', preview = false, availa
     stop: async (id, sender, number) => {
       calls.stop.push({ sender, number });
       return (changes.stop ?? went)();
+    },
+    hide: async (id, receiver, number) => {
+      calls.hide.push({ receiver, number });
+      return (changes.hide ?? went)();
     },
   };
   return { page: streamWork(contractId, locale, asks), calls };
@@ -629,6 +633,42 @@ test('a take from a found stream reads that stream once more, with the rest', as
     },
     { sent: [streamAnswer(4)], one: () => simulationSuccess(streamAnswer(2, OTHER, ME)) },
   );
+});
+
+test('a hide reads the list again, says so above it, and the stream is then found by its number', async () => {
+  for (const locale of ['en', 'tr']) {
+    await withNetwork(
+      async ({ now, asked }) => {
+        const { page, calls } = await connected({ asked }, { locale });
+        await page.find('3');
+        assert.deepEqual(page.state().found, { kind: 'listed', number: 3 });
+
+        now.received = [streamAnswer(5, OTHER, ME)];
+        await page.hide(3, NO_STAGES);
+        assert.deepEqual(calls.hide, [{ receiver: ME, number: 3 }]);
+        assert.deepEqual(page.state().note, { where: 'list', ok: true, words: t('stream.hidden', locale, { number: '3' }), reference: REFERENCE });
+        assert.equal(page.state().found, null, '"already in your list" is no longer so');
+        await settle();
+        assert.deepEqual(asked().sort(), ['stream_count', 'streams_of', 'test XLM of me']);
+        assert.deepEqual(page.state().list.streams.map((stream) => stream.number), [5]);
+
+        await page.find('3');
+        assert.equal(page.state().found.kind, 'found');
+        assert.equal(page.state().found.stream.number, 3);
+      },
+      { received: [streamAnswer(3, OTHER, ME), streamAnswer(5, OTHER, ME)], one: () => simulationSuccess(streamAnswer(3, OTHER, ME)) },
+    );
+  }
+});
+
+test('a hide that was refused says why under its stream, and reads nothing again', async () => {
+  await withNetwork(async ({ asked }) => {
+    const { page } = await connected({ asked }, { changes: { hide: async () => ({ ok: false, reason: 'call-refused', code: 908, hash: null }) } });
+    await page.hide(3, NO_STAGES);
+    assert.deepEqual(page.state().note, { where: 3, ok: false, words: t('stream.refused.notListed', 'en'), reference: null });
+    await settle();
+    assert.deepEqual(asked(), []);
+  });
 });
 
 test('"Check again" reads the streams and the contract once each, and shows a test network that was cleared meanwhile', async () => {

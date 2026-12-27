@@ -21,16 +21,19 @@ export type StreamAction = (onStage: (stage: StreamStage) => void) => Promise<vo
 /**
  * The buttons under one of the connected wallet's streams: "Take what is
  * ready" for its receiver while something is ready, "Stop" for its sender
- * while it runs. A button that could only be refused is not drawn. "Take" is
+ * while it runs, and "Hide from my list" for its receiver while the stream is
+ * in the list, with a line that says how to find it again.
+ * A button that could only be refused is not drawn. "Take" is
  * an outlined pill with an azure edge, azure words and an arrow (the
- * `stream-take` rule in `globals.css`), and "Stop" the plain outlined one:
+ * `stream-take` rule in `globals.css`), and the others the plain outlined one:
  * the page's one filled azure button stays the form's, or the wallet card's.
- * Both rest while any wallet action on the page is underway, or while the
+ * All rest while any wallet action on the page is underway, or while the
  * wallet is not known to hold test XLM to pay the network's small fee with:
  * a line then says why, unless that reading is still underway.
  */
 export function StreamActions(props: {
   readonly locale: Locale;
+  readonly number: number;
   readonly figures: StreamFigures;
   readonly busy: boolean;
   /** Whether the wallet is known to hold test XLM: without it no call can be sent. */
@@ -39,13 +42,16 @@ export function StreamActions(props: {
   readonly missing: 'none' | 'unread' | null;
   readonly take: StreamAction;
   readonly stop: StreamAction;
+  /** `null` when this wallet has no such stream in its received list. */
+  readonly hide: StreamAction | null;
 }) {
-  const { locale, figures } = props;
+  const { locale, figures, hide } = props;
   const taking = useWait();
   const stopping = useWait();
+  const hiding = useWait();
   const resting = props.busy || !props.funded;
 
-  if (!figures.mayTake && !figures.mayStop) return null;
+  if (!figures.mayTake && !figures.mayStop && hide === null) return null;
   return (
     <div className="flex flex-col items-start gap-2">
       {figures.mayTake ? (
@@ -61,6 +67,14 @@ export function StreamActions(props: {
           {t('stream.stop', locale)}
         </WaitButton>
       ) : null}
+      {hide === null ? null : (
+        <>
+          <WaitButton busy={resting} locale={locale} onClick={() => void hiding.run(hide)} variant="outline" wait={hiding.wait}>
+            {t('stream.hide', locale)}
+          </WaitButton>
+          <p className="stream-fine">{t('stream.hideNote', locale, { number: String(props.number) })}</p>
+        </>
+      )}
       {props.funded ? null : <MissingMoneyLine locale={locale} missing={props.missing} />}
     </div>
   );

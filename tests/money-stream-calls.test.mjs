@@ -6,10 +6,10 @@
  * streams are one read of `streams_of(wallet)`, its sent list and its received
  * list answered together, newest first, with the network's time; one stream is one read of `stream(number)`; every answer's
  * shape is checked, each limit exactly on it and one past it; an open is
- * `open(sender, receiver, total, seconds)`, a take `take(number)` and a stop
- * `stop(number)`, each prepared for the one wallet that signs; a receiver that
+ * `open(sender, receiver, total, seconds)`, a take `take(number)`, a stop
+ * `stop(number)` and a hide `hide(number)`, each prepared for the one wallet that signs; a receiver that
  * is not a wallet is refused before the network is asked; the contract's
- * refusals 900 to 907, and the test money's 10, come back with their number
+ * refusals 900 to 908, and the test money's 10, come back with their number
  * and each has a name; a take from a wallet that is not the receiver is
  * `needs-another-signature` before anything is signed; and a sent call keeps
  * its reference only where it is, or may be, on the network.
@@ -27,7 +27,9 @@ import {
   LONGEST_SECONDS,
   MOST_LISTED,
   STREAM_REFUSALS,
+  hideStream,
   openStream,
+  prepareHide,
   prepareOpen,
   prepareStop,
   prepareTake,
@@ -455,6 +457,7 @@ test('a receiver that is not a wallet, or a length that is not whole seconds, is
     for (const number of [0, 1.5, 4_294_967_296]) {
       assert.deepEqual(await prepareTake(CONTRACT_ID, RECEIVER, number, ENDPOINTS), { ok: false, reason: 'invalid-value' });
       assert.deepEqual(await prepareStop(CONTRACT_ID, SENDER, number, ENDPOINTS), { ok: false, reason: 'invalid-value' });
+      assert.deepEqual(await prepareHide(CONTRACT_ID, RECEIVER, number, ENDPOINTS), { ok: false, reason: 'invalid-value' });
     }
     assert.equal(network.requests.length, 0);
   });
@@ -484,7 +487,21 @@ test('a take is take(number) for the receiver’s wallet, and a stop is stop(num
   });
 });
 
-test('the contract’s refusals 900 to 907 and the test money’s 10 come back with their number, and each has a name', async () => {
+test('a hide is hide(number), prepared for the receiver’s wallet to sign', async () => {
+  await withNetwork(async (network) => {
+    answerPrepare(network, { wallet: FRIEND });
+    const prepared = await prepareHide(CONTRACT_ID, RECEIVER, 7, ENDPOINTS);
+    assert.equal(prepared.ok, true, JSON.stringify(prepared));
+    const change = readBack(prepared.xdr);
+    assert.equal(change.source, RECEIVER, 'the receiver signs and pays the small fee');
+    assert.equal(change.signatures.length, 0);
+    const call = invocationOf(change);
+    assert.equal(call.name, 'hide');
+    assert.deepEqual(xdrOf(call.args), xdrOf([scU32(7)]));
+  });
+});
+
+test('the contract’s refusals 900 to 908 and the test money’s 10 come back with their number, and each has a name', async () => {
   const names = {
     900: 'total-not-positive',
     901: 'length-out-of-range',
@@ -494,6 +511,7 @@ test('the contract’s refusals 900 to 907 and the test money’s 10 come back w
     905: 'nothing-ready',
     906: 'already-stopped',
     907: 'stream-is-over',
+    908: 'not-listed',
     10: 'not-enough-test-money',
   };
   assert.deepEqual({ ...STREAM_REFUSALS }, names);
@@ -503,6 +521,7 @@ test('the contract’s refusals 900 to 907 and the test money’s 10 come back w
       ['open', () => prepareOpen(CONTRACT_ID, SENDER, RECEIVER, XLM, HOUR, ENDPOINTS)],
       ['take', () => prepareTake(CONTRACT_ID, SENDER, 1, ENDPOINTS)],
       ['stop', () => prepareStop(CONTRACT_ID, SENDER, 1, ENDPOINTS)],
+      ['hide', () => prepareHide(CONTRACT_ID, SENDER, 1, ENDPOINTS)],
     ]) {
       await withNetwork(async (network) => {
         answerPrepare(network, { simulate: () => simulationError(`Error(Contract, #${code})`) });
@@ -512,7 +531,7 @@ test('the contract’s refusals 900 to 907 and the test money’s 10 come back w
     }
   }
   // A number the contract does not have, and things that are not numbers, have no name.
-  for (const code of [899, 908, 9, 11, 0, '900', null, undefined, 'toString']) {
+  for (const code of [899, 909, 9, 11, 0, '900', null, undefined, 'toString']) {
     assert.equal(streamRefusalName(code), undefined, String(code));
   }
 });
@@ -523,6 +542,7 @@ test('a call on a stream whose record needs restoring is contract-archived, befo
     () => prepareOpen(CONTRACT_ID, SENDER, RECEIVER, XLM, HOUR, ENDPOINTS),
     () => prepareTake(CONTRACT_ID, SENDER, 1, ENDPOINTS),
     () => prepareStop(CONTRACT_ID, SENDER, 1, ENDPOINTS),
+    () => prepareHide(CONTRACT_ID, SENDER, 1, ENDPOINTS),
   ]) {
     await withNetwork(async (network) => {
       answerPrepare(network, { simulate: () => ({ ...simulationSuccess(xdr.ScVal.scvVoid()), ...restore }) });
@@ -546,12 +566,13 @@ function addressSignatureEntry(address, name, args) {
   });
 }
 
-test('a take from a wallet that is not the receiver, or a stop from one that is not the sender, never reaches the wallet', async () => {
-  // The contract asks the stream's receiver to sign a take and its sender to sign a stop: from any
+test('a take or a hide from a wallet that is not the receiver, or a stop from one that is not the sender, never reaches the wallet', async () => {
+  // The contract asks the stream's receiver to sign a take or a hide and its sender to sign a stop: from any
   // other wallet, that is another wallet's signature, which the connected wallet cannot give.
   for (const [label, signer, change] of [
     ['take', RECEIVER, (onStage) => takeFromStream(CONTRACT_ID, SENDER, 1, onStage, ENDPOINTS)],
     ['stop', STRANGER, (onStage) => stopStream(CONTRACT_ID, SENDER, 1, onStage, ENDPOINTS)],
+    ['hide', RECEIVER, (onStage) => hideStream(CONTRACT_ID, SENDER, 1, onStage, ENDPOINTS)],
   ]) {
     await withNetwork(async (network) => {
       answerPrepare(network, { signatureEntries: (name, args) => [addressSignatureEntry(signer, name, args)] });
@@ -566,12 +587,13 @@ test('a take from a wallet that is not the receiver, or a stop from one that is 
   }
 });
 
-test('a prepared open, take or stop waits for the wallet, and without one nothing is sent', async () => {
+test('a prepared open, take, stop or hide waits for the wallet, and without one nothing is sent', async () => {
   // These checks run in Node, where no Varial can be: the wallet step answers that, and nothing goes out.
   for (const [label, change] of [
     ['open', (onStage) => openStream(CONTRACT_ID, SENDER, RECEIVER, XLM, HOUR, onStage, ENDPOINTS)],
     ['take', (onStage) => takeFromStream(CONTRACT_ID, SENDER, 1, onStage, ENDPOINTS)],
     ['stop', (onStage) => stopStream(CONTRACT_ID, SENDER, 1, onStage, ENDPOINTS)],
+    ['hide', (onStage) => hideStream(CONTRACT_ID, SENDER, 1, onStage, ENDPOINTS)],
   ]) {
     await withNetwork(async (network) => {
       answerPrepare(network);

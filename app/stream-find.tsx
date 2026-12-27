@@ -17,10 +17,10 @@ import type { FoundStream } from './stream-work.ts';
 
 /**
  * "Find a stream by its number": the way back to a stream that left the
- * wallet's list. Each of a wallet's two lists keeps 20 streams, and a stream
- * that leaves one keeps its test XLM and still works by its number. The
+ * wallet's list. Each of a wallet's two lists keeps 20 streams, a receiver may
+ * hide one from theirs, and a stream that leaves a list keeps its test XLM and still works by its number. The
  * search is one reading, on a press; the stream's own card is the caller's
- * (`card`), with the same buttons as in the list.
+ * (`card`), with the same buttons as in the list but "Hide from my list".
  */
 export function StreamFinder(props: {
   readonly locale: Locale;
